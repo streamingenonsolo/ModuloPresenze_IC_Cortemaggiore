@@ -765,11 +765,18 @@ function aggiornaGiorniSettimana(){
 
 /* ================= formato ORARIO (solo entrate/uscite) ================= */
 function isTimeKey(k){ return /_r\d+c[2-5]$/.test(k); }
+/* caratteri ammessi: cifre, due punti e i segni facoltativi / \ - _
+   se c'è già un separatore il testo resta come scritto, altrimenti
+   i numeri restano comodi ("800" -> "80:0", "0800" -> "08:00") */
 function formatTimeCell(el){
   const raw=el.innerText.replace(/\n+/g,'');
-  const digits=raw.replace(/\D/g,'').slice(0,4);
-  let out=digits;
-  if(digits.length>=3) out=digits.slice(0,2)+':'+digits.slice(2);
+  const clean=raw.replace(/[^0-9:\/\\_-]/g,'');
+  let out;
+  if(/[^0-9]/.test(clean)) out=clean.slice(0,16);
+  else{
+    const digits=clean.slice(0,4);
+    out=digits.length>=3 ? digits.slice(0,2)+':'+digits.slice(2) : digits;
+  }
   if(out!==raw){
     el.textContent=out;
     try{
