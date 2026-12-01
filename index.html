@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c3d5a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Modulo Presenze ATA</title>
+<style>
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; padding:0; }
+  body {
+    font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+    background:#dfe3e8; touch-action:manipulation;
+    -webkit-user-select:none; user-select:none;
+  }
+
+  .toolbar {
+    position:sticky; top:0; z-index:50;
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    padding:calc(10px + env(safe-area-inset-top)) 12px 10px;
+    background:#1c3d5a; color:#fff; box-shadow:0 2px 8px rgba(0,0,0,.3);
+  }
+  .toolbar h1 { flex:1 1 100%; margin:0; font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chk { display:flex; align-items:center; gap:5px; font-size:10px; color:#d7e3f0; cursor:pointer; margin-right:auto; white-space:nowrap; }
+  .chk input { width:15px; height:15px; margin:0; }
+  .btn { border:0; border-radius:10px; padding:9px 12px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
+  .btn:active { transform:scale(.95); }
+  .btn.save  { background:#2e9e5b; color:#fff; }
+  .btn.ghost { background:rgba(255,255,255,.16); color:#fff; }
+  @media (hover:hover){ .btn:hover{ filter:brightness(1.12); } }
+
+  #viewer { padding:12px 4px 8px; max-width:820px; margin:0 auto; }
+  .page-wrap { position:relative; margin:0 auto 14px; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.3); }
+  .page-wrap canvas { display:block; }
+
+  .cell {
+    position:absolute; display:flex; align-items:center; justify-content:center;
+    text-align:center; overflow:hidden; outline:none; background:transparent;
+    color:#000; font-family:Helvetica,Arial,sans-serif; line-height:1.12;
+    white-space:nowrap; caret-color:#0a58ff;
+    -webkit-user-select:text; user-select:text; border-radius:2px; cursor:text;
+  }
+  .cell.fld { align-items:flex-end; padding-bottom:1px; }
+  .cell.fixed { cursor:default; -webkit-user-select:none; user-select:none; }
+  .cell:focus { background:rgba(255,236,130,.5); box-shadow:inset 0 0 0 1.5px rgba(30,100,255,.55); }
+  /* sigle dei giorni della settimana: solo a schermo, mai nel PDF/stampa */
+  .cell.dow {
+    justify-content:flex-end; padding-right:2px;
+    font-weight:700; color:#1c3d5a; opacity:.75;
+    letter-spacing:.2px; cursor:default;
+  }
+  /* festivi e domeniche: rossi, solo a schermo (in stampa tornano neri) */
+  .cell.fest, .cell.dow.fest { color:#c62828; opacity:1; }
+
+  /* selettore dell'anno di riferimento (compare solo in modifica) */
+  .yearbox {
+    display:flex; align-items:center; gap:4px;
+    background:rgba(255,255,255,.16); border-radius:9px; padding:2px 4px 2px 6px;
+  }
+  .yearbox label { font-size:9px; font-weight:700; letter-spacing:.4px; color:#d7e3f0; }
+  .yearbox select {
+    border:0; border-radius:7px; padding:4px 5px; font-size:13px; font-weight:700;
+    color:#1c3d5a; background:#fff; cursor:pointer; font-family:inherit;
+  }
+
+  .hint { text-align:center; font-size:12px; color:#5a6570; padding:0 16px calc(18px + env(safe-area-inset-bottom)); }
+
+  .empty { display:flex; align-items:center; justify-content:center; padding:36px 20px; }
+  .card { background:#fff; border-radius:14px; padding:26px 22px; max-width:360px; text-align:center; box-shadow:0 2px 10px rgba(0,0,0,.2); font-size:14px; }
+  .hidden { display:none !important; }
+
+  #status { text-align:center; color:#3c4650; font-size:14px; padding:26px 20px; line-height:1.5; }
+
+  #toast {
+    position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom));
+    transform:translateX(-50%) translateY(20px);
+    background:#222; color:#fff; padding:10px 18px; border-radius:20px;
+    font-size:14px; opacity:0; pointer-events:none; transition:.25s; z-index:300; white-space:nowrap;
+  }
+  #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+
+  /* ======= finestra di anteprima del PDF compilato (a schermo intero) ======= */
+  .pdf-modal { position:fixed; inset:0; z-index:200; background:#fff; display:flex; flex-direction:column; }
+  .pdf-bar {
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    padding:calc(8px + env(safe-area-inset-top)) 10px 8px;
+    background:#1c3d5a; color:#fff;
+  }
+  .pdf-title { flex:1 1 100%; font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pdf-frame { flex:1; width:100%; border:0; background:#525659; }
+
+  /* stampa diretta (ripiego): A4, margini zero, una sola pagina */
+  @page { size: A4; margin: 0; }
+  @media print {
+    html,body { margin:0 !important; padding:0 !important; background:#fff !important; width:210mm; }
+    .toolbar, .empty, #toast, .hint, #status, .pdf-modal { display:none !important; }
+    #viewer { padding:0 !important; margin:0 !important; max-width:none !important; width:210mm; }
+    .page-wrap { margin:0 !important; box-shadow:none !important; width:210mm !important; height:296mm !important; overflow:hidden !important; page-break-inside:avoid; }
+    .page-wrap canvas { width:210mm !important; height:296mm !important; display:block; }
+    .cell:focus { background:none !important; box-shadow:none !important; }
+    .cell.dow { display:none !important; }
+    .cell.fest { color:#000 !important; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="toolbar">
+  <h1>Presenze ATA · Cortemaggiore</h1>
+  <label class="chk"><input type="checkbox" id="chkAuto" checked> Auto Save</label>
+  <div class="yearbox" id="annoBox">
+    <label for="selAnno">ANNO</label>
+    <select id="selAnno" aria-label="Anno di riferimento del calendario"></select>
+  </div>
+  <button class="btn save"  id="btnSave">💾 Salva progetto</button>
+  <button class="btn ghost" id="btnLoadProj">📂 Carica progetto</button>
+  <button class="btn ghost" id="btnExport">🖨 Esporta o stampa</button>
+  <button class="btn ghost" id="btnNew">🗓 Nuovo progetto</button>
+</nav>
+
+<input type="file" id="fileJson" accept=".json,application/json" hidden>
+
+<div id="status" class="hidden"></div>
+<div id="viewer"></div>
+
+<div id="empty" class="empty hidden">
+  <div class="card">⚠️ Si è verificato un errore.<br>Ricarica la pagina per riprovare.</div>
+</div>
+
+<div class="hint hidden" id="hintBar">Tocca una cella per compilare · puoi zoomare con due dita · il file salvato prende il nome del mese compilato</div>
+
+<!-- finestra anteprima PDF -->
+<div id="pdfModal" class="pdf-modal hidden">
+  <div class="pdf-bar">
+    <span class="pdf-title">Anteprima del modulo compilato (A4)</span>
+    <button class="btn save"  id="btnPdfAll">📤 Stampa / salva / condividi</button>
+    <button class="btn ghost" id="btnPdfClose">✕ Chiudi</button>
+  </div>
+  <iframe id="pdfFrame" class="pdf-frame" title="Anteprima PDF"></iframe>
+</div>
+
+<div id="toast"></div>
+
+<script id="mainScript">
+window.__EMBED__ = window.__EMBED__ || null;
+
+const VALS_KEY  = 'ataPdfValues_v1';
+const AUTO_KEY  = 'ataAutoSave';
+const IDB_NAME  = 'ataPresenze';
+const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const LIB = { js:null, wk:null };
+let WORKER_URL = null;
+let currentBytes = null;
+let currentMode = 'builtin';
+let values = {};
+let autoSave = true;
+
+let renderToken = 0;
+let lastRenderW = 0;
+let printMode = false;
+let lastPdfURL = null;
+let lastPdfBlob = null;
+
+const viewer  = document.getElementById('viewer');
+const emptyEl = document.getElementById('empty');
+const statusEl= document.getElementById('status');
+const hintBar = document.getElementById('hintBar');
+const chkAuto = document.getElementById('chkAuto');
+const fileJson= document.getElementById('fileJson');
+const pdfModal= document.getElementById('pdfModal');
+const pdfFrame= document.getElementById('pdfFrame');
+const selAnno  = document.getElementById('selAnno');
+
+/* ==================================================================
+   MODULO PDF INTEGRATO + PDF COMPILATO
+   ================================================================== */
+const GEO = {
+  W:595.28, H:841.89, M:36,
+  colX:[0,34,92,150,208,266,361,523.28],
+  yTop:690, yBot:52, rowH:638/33,
+  fields:[
+    {key:'f_anno',   x1:78,  x2:300, ly:748, label:'campo ANNO'},
+    {key:'f_mese',   x1:362, x2:559, ly:748, label:'campo MESE'},
+    {key:'f_nome',   x1:152, x2:330, ly:720, label:'campo NOME E COGNOME'},
+    {key:'f_scuola', x1:402, x2:559, ly:720, label:'campo SCUOLA'}
+  ]
+};
+
+/* ---- larghezze REALI dei caratteri Helvetica (unità per 1000) ----
+   Servono per misurare il testo con precisione e non farlo mai
+   sbordare dalle celle nel PDF esportato. */
+const HW=(function(){
+  const t={};
+  const put=(s,w)=>{ for(let i=0;i<s.length;i++) t[s.charCodeAt(i)]=w; };
+  put(' ',278); put('!',278); put('"',355); put('#',556); put('$',556); put('%',889); put('&',667);
+  put("'",191); put('(',333); put(')',333); put('*',389); put('+',584); put(',',278);
+  put('-',333); put('.',278); put('/',278);
+  put('0123456789',556);
+  put(':',278); put(';',278); put('<',584); put('=',584); put('>',584); put('?',556); put('@',1015);
+  put('A',667); put('B',667); put('C',722); put('D',722); put('E',667); put('F',611);
+  put('G',778); put('H',722); put('I',278); put('J',500); put('K',667); put('L',556);
+  put('M',833); put('N',722); put('O',778); put('P',667); put('Q',778); put('R',722);
+  put('S',667); put('T',611); put('U',722); put('V',667); put('W',944); put('X',667);
+  put('Y',667); put('Z',611);
+  put('[',278); put('\\',278); put(']',278); put('^',469); put('_',556); put('`',333);
+  put('a',556); put('b',556); put('c',500); put('d',556); put('e',556); put('f',278);
+  put('g',556); put('h',556); put('i',222); put('j',222); put('k',500); put('l',222);
+  put('m',833); put('n',556); put('o',556); put('p',556); put('q',556); put('r',333);
+  put('s',500); put('t',278); put('u',556); put('v',500); put('w',722); put('x',500);
+  put('y',500); put('z',500);
+  put('{',334); put('|',260); put('}',334); put('~',584);
+  put('ÀÁÂÃÄÅ',667); put('Æ',1000); put('Ç',722); put('ÈÉÊË',667);
+  put('ÌÍÎÏ',278); put('Ð',722); put('Ñ',722); put('ÒÓÔÕÖ',778); put('×',584);
+  put('Ø',778); put('ÙÚÛÜ',722); put('Ý',667); put('Þ',667); put('ß',556);
+  put('àáâãäå',556); put('æ',900); put('ç',500); put('èéêë',556);
+  put('ìíîï',222); put('ð',556); put('ñ',556); put('òóôõö',556); put('÷',584);
+  put('ø',611); put('ùúûü',556); put('ýÿ',500); put('þ',556);
+  return t;
+})();
+function textW(str,fs){
+  let w=0;
+  const s=String(str);
+  for(let i=0;i<s.length;i++) w+=(HW[s.charCodeAt(i)]||556);
+  return w*fs/1000;
+}
+function pdfStr(t){
+  let out='';
+  for(const ch of String(t)){
+    const c=ch.charCodeAt(0);
+    if(c===40) out+='\\(';
+    else if(c===41) out+='\\)';
+    else if(c===92) out+='\\\\';
+    else if(c>=32 && c<=255) out+=ch;
+    else out+='?';
+  }
+  return out;
+}
+function toLatin1Bytes(str){
+  const u=new Uint8Array(str.length);
+  for(let i=0;i<str.length;i++) u[i]=str.charCodeAt(i)&0xFF;
+  return u;
+}
+
+/* rimpicciolisce il carattere finché il testo entra nella larghezza */
+function fitFs(str,fs,avail,min){
+  while(textW(str,fs)>avail && fs>min) fs-=0.2;
+  return Math.max(min, Math.round(fs*10)/10);
+}
+/* va a capo per parole (e spezza le parole più lunghe della riga) */
+function wrapText(str,fs,avail){
+  const words=String(str).split(/\s+/).filter(Boolean);
+  const lines=[]; let cur='';
+  for(let wd of words){
+    while(textW(wd,fs)>avail){
+      let k=1;
+      while(k<wd.length && textW(wd.slice(0,k+1),fs)<=avail) k++;
+      lines.push((cur? cur+' ':'')+wd.slice(0,k));
+      cur=''; wd=wd.slice(k);
+    }
+    const cand=cur? cur+' '+wd : wd;
+    if(textW(cand,fs)<=avail) cur=cand;
+    else { if(cur) lines.push(cur); cur=wd; }
+  }
+  if(cur) lines.push(cur);
+  return lines.length? lines : [''];
+}
+/* disposizione del testo nella cella: una riga se possibile,
+   altrimenti più righe; SEMPRE dentro i bordi */
+function layoutText(v,availW,availH,maxFs){
+  let fs=fitFs(v, Math.min(maxFs,availH*0.62), availW, 2.5);
+  if(textW(v,fs)<=availW) return {lines:[v],fs};
+  fs=Math.min(fs, availH*0.45);
+  while(fs>=2){
+    const lines=wrapText(v,fs,availW);
+    if(lines.length*fs*1.25<=availH+1) return {lines,fs};
+    fs-=0.2;
+  }
+  const maxLines=Math.max(1, Math.floor((availH+1)/(2*1.25)));
+  return {lines:wrapText(v,2,availW).slice(0,maxLines), fs:2};
+}
+
+function buildPdf(filled){
+  const W=GEO.W, M=GEO.M, colX=GEO.colX, yTop=GEO.yTop, yBot=GEO.yBot, rowH=GEO.rowH;
+  const tableW=colX[7];
+  const r2=n=>Math.round(n*100)/100;
+  let s='0.7 w\n';
+  const txt=(x,y,str,fs,f)=>{ s+='BT /'+f+' '+fs+' Tf '+r2(x)+' '+r2(y)+' Td ('+pdfStr(str)+') Tj ET\n'; };
+  const ctr=(cx,y,str,fs,f)=>{ txt(cx-textW(str,fs)/2,y,str,fs,f); };
+  const line=(x1,y1,x2,y2)=>{ s+=r2(x1)+' '+r2(y1)+' m '+r2(x2)+' '+r2(y2)+' l S\n'; };
+
+  ctr(W/2,806,'ISTITUTO COMPRENSIVO STATALE DI CORTEMAGGIORE',13,'F2');
+  ctr(W/2,784,'FIRME DI PRESENZA PERSONALE ATA',12,'F2');
+
+  txt(M,750,'ANNO',10,'F2');            line(78,748,300,748);
+  txt(322,750,'MESE',10,'F2');          line(362,748,559,748);
+  txt(M,722,'NOME E COGNOME',10,'F2');  line(152,720,330,720);
+  txt(352,722,'SCUOLA',10,'F2');        line(402,720,559,720);
+
+  line(M,yTop,M+tableW,yTop);
+  line(M+colX[5],yTop-rowH,M+tableW,yTop-rowH);
+  line(M,yTop-2*rowH,M+tableW,yTop-2*rowH);
+  for(let i=3;i<=33;i++) line(M,yTop-i*rowH,M+tableW,yTop-i*rowH);
+  for(let c=0;c<=7;c++){
+    const x=M+colX[c];
+    const yStart=(c===6)? yTop-rowH : yTop;
+    line(x,yStart,x,yBot);
+  }
+
+  const labs=['giorno','entrata','uscita','entrata','uscita'];
+  for(let i=0;i<5;i++) ctr(M+(colX[i]+colX[i+1])/2, yTop-rowH-2.8, labs[i],8,'F1');
+  ctr(M+(colX[5]+colX[7])/2, yTop-rowH*0.5-2.8,'modifiche orario autorizzate dalla D.S.G.A',8,'F1');
+  ctr(M+(colX[5]+colX[6])/2, yTop-rowH*1.5-2.8,'in + o in -',8,'F1');
+  ctr(M+(colX[6]+colX[7])/2, yTop-rowH*1.5-2.8,'motivo',8,'F1');
+
+  if(filled){
+    for(let d=1;d<=31;d++) ctr(M+colX[1]/2, yTop-rowH*(d+1.5)-3.1, String(d),9,'F1');
+
+    const putCell=(key,x1,x2,yT,yB)=>{
+      const v=(values[key]||'').trim(); if(!v) return;
+      const availW=(x2-x1)-2, availH=(yT-yB)-2;
+      const L=layoutText(v, availW, availH, Math.min(11,rowH*0.55));
+      const cx=(x1+x2)/2, cy=(yT+yB)/2, lh=L.fs*1.25;
+      L.lines.forEach((ln,i)=>{
+        const y=cy + ((L.lines.length-1)/2 - i)*lh - L.fs*0.35;
+        txt(cx-textW(ln,L.fs)/2, y, ln, L.fs,'F1');
+      });
+    };
+    for(let r=1;r<=31;r++) for(let c=2;c<=7;c++){
+      putCell('p1_r'+r+'c'+c, M+colX[c-1], M+colX[c], yTop-(r+1)*rowH, yTop-(r+2)*rowH);
+    }
+    const putField=(key,x1,x2,ly)=>{
+      const v=(values[key]||'').trim(); if(!v) return;
+      const fs=fitFs(v, 12, (x2-x1)-4, 4);
+      ctr((x1+x2)/2, ly+2, v, fs,'F1');
+    };
+    GEO.fields.forEach(f=>putField('p1_'+f.key, f.x1, f.x2, f.ly));
+  }
+
+  const objs=[];
+  objs[1]='<< /Type /Catalog /Pages 2 0 R >>';
+  objs[2]='<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+  objs[3]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>';
+  objs[4]='<< /Length '+s.length+' >>\nstream\n'+s+'endstream';
+  objs[5]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  objs[6]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  let pdf='%PDF-1.4\n'; const offs=[];
+  for(let i=1;i<=6;i++){ offs[i]=pdf.length; pdf+=i+' 0 obj\n'+objs[i]+'\nendobj\n'; }
+  const xr=pdf.length;
+  pdf+='xref\n0 7\n0000000000 65535 f \n';
+  for(let i=1;i<=6;i++) pdf+=String(offs[i]).padStart(10,'0')+' 00000 n \n';
+  pdf+='trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n'+xr+'\n%%EOF';
+  return toLatin1Bytes(pdf);
+}
+
+/* ================= utilità ================= */
+function b64ToBytes(b64){
+  const bin = atob(b64); const u = new Uint8Array(bin.length);
+  for (let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i);
+  return u;
+}
+function toB64(str){ try{ return btoa(str); }catch(e){ return btoa(unescape(encodeURIComponent(str))); } }
+function fromB64(b){ const s=atob(b); try{ return decodeURIComponent(escape(s)); }catch(e){ return s; } }
+let toastT;
+function toast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),2600);
+}
+function status(msg){ statusEl.textContent=msg; statusEl.classList.remove('hidden'); }
+function hideStatus(){ statusEl.classList.add('hidden'); }
+function showEmpty(){ viewer.innerHTML=''; emptyEl.classList.remove('hidden'); hideStatus(); }
+
+/* testo su una riga nelle celle a schermo, rimpicciolito se non entra */
+const MIN_FS=3;
+function fit(el){
+  const maxfs=parseFloat(el.dataset.maxfs)||12;
+  let fs=maxfs;
+  el.style.whiteSpace='nowrap';
+  el.style.fontSize=fs+'px';
+  const availW=el.clientWidth, availH=el.clientHeight;
+  if(!availW || !availH) return;
+  let n=0;
+  while((el.scrollWidth>availW+1 || el.scrollHeight>availH+1) && fs>MIN_FS && n++<140){
+    fs-=0.5;
+    el.style.fontSize=fs+'px';
+  }
+}
+
+/* ================= SALVATAGGIO PERSISTENTE (3 depositi) ================= */
+function idbSet(json){
+  try{
+    const rq=indexedDB.open(IDB_NAME,1);
+    rq.onupgradeneeded=()=>{ try{ rq.result.createObjectStore('kv'); }catch(e){} };
+    rq.onsuccess=()=>{ try{ rq.result.transaction('kv','readwrite').objectStore('kv').put(json,'values'); }catch(e){} };
+  }catch(e){}
+}
+function idbGetP(){
+  return new Promise(res=>{
+    try{
+      const rq=indexedDB.open(IDB_NAME,1);
+      rq.onupgradeneeded=()=>{ try{ rq.result.createObjectStore('kv'); }catch(e){} };
+      rq.onsuccess=()=>{
+        try{
+          const g=rq.result.transaction('kv','readonly').objectStore('kv').get('values');
+          g.onsuccess=()=>res(g.result||null);
+          g.onerror=()=>res(null);
+        }catch(e){ res(null); }
+      };
+      rq.onerror=()=>res(null);
+    }catch(e){ res(null); }
+  });
+}
+function cookieSet(json){
+  try{
+    const s=encodeURIComponent(json);
+    if(s.length<3500) document.cookie='ataVals='+s+';max-age=31536000;path=/;SameSite=Lax';
+  }catch(e){}
+}
+function cookieGet(){
+  const m=document.cookie.match(/(?:^|; )ataVals=([^;]*)/);
+  if(!m) return null;
+  try{ return JSON.parse(decodeURIComponent(m[0])); }catch(e){ return null; }
+}
+function saveNow(silent){
+  /* l'anno di riferimento viene salvato in automatico insieme a tutto il modulo */
+  const anno=annoRiferimento();
+  memorizzaAnno(anno);
+  values.__anno=anno;
+  const json=JSON.stringify(values);
+  try{ localStorage.setItem(VALS_KEY,json); }catch(e){}
+  idbSet(json);
+  cookieSet(json);
+  if(!silent) toast('✓ Progetto salvato');
+}
+let saveT;
+function scheduleSave(){
+  if(!autoSave) return;
+  clearTimeout(saveT);
+  saveT=setTimeout(()=>saveNow(true),700);
+}
+
+try{ autoSave = (localStorage.getItem(AUTO_KEY) ?? '1')==='1'; }catch(e){}
+chkAuto.checked=autoSave;
+chkAuto.addEventListener('change',()=>{
+  autoSave=chkAuto.checked;
+  try{ localStorage.setItem(AUTO_KEY, autoSave?'1':'0'); }catch(e){}
+  if(autoSave) saveNow(true);
+  toast(autoSave? '✓ Salvataggio automatico attivo' : 'Salvataggio manuale');
+});
+
+/* ================= FILE JSON DEL PROGETTO ================= */
+/* Nome del file di progetto = mese + anno di riferimento della tendina.
+   Stesso mese e stesso anno -> stesso nome, quindi il salvataggio precedente
+   viene sostituito; se cambia il mese o l'anno il nome cambia e si crea un
+   nuovo salvataggio. Il mese viene normalizzato (Gennaio / gennaio / GENNAIO
+   danno lo stesso nome), quindi non nascono doppioni per la sola scrittura. */
+function nomeFileProgetto(){
+  const anno=annoRiferimento();
+  const info=meseDaTesto(values['p1_f_mese']);
+  if(info){
+    const nome=MESI_IT[info.m];
+    return 'Presenze '+nome.charAt(0).toUpperCase()+nome.slice(1)+' '+anno+'.json';
+  }
+  const d=new Date(); const pad=n=>String(n).padStart(2,'0');
+  return 'Presenze-ATA_'+anno+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'.json';
+}
+function esportaJsonProgetto(){
+  const anno=annoRiferimento();
+  if(anno) memorizzaAnno(anno);
+  const data={
+    app:'presenze-ata-cortemaggiore',
+    versione:1,
+    anno:anno,
+    salvatoIl:new Date().toISOString(),
+    valori:values
+  };
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const fname=nomeFileProgetto();
+  try{
+    const file=new File([blob],fname,{type:'application/json'});
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      navigator.share({files:[file],title:'Progetto Presenze ATA'}).catch(()=>{});
+      return fname;
+    }
+  }catch(e){}
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  return fname;
+}
+
+function applicaValori(){
+  document.querySelectorAll('.cell').forEach(el=>{
+    if(!el.isContentEditable) return;
+    const v=values[el.dataset.key];
+    el.textContent=(v!==undefined)? v : '';
+    fit(el);
+  });
+  aggiornaGiorniSettimana();
+}
+
+/* ================= libreria PDF.js (cache locale) ================= */
+function loadScriptFromCode(code){
+  return new Promise((res,rej)=>{
+    const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+    const s=document.createElement('script');
+    s.src=url; s.onload=res; s.onerror=()=>rej(new Error('script'));
+    document.head.appendChild(s);
+  });
+}
+async function ensurePdfJs(){
+  if(window.pdfjsLib && pdfjsLib.GlobalWorkerOptions.workerSrc) return;
+  let jsB64=null, wkB64=null;
+  if(window.__EMBED__ && __EMBED__.js){ jsB64=__EMBED__.js; wkB64=__EMBED__.wk; }
+  else { try{ jsB64=localStorage.getItem('pdfjs3_code'); wkB64=localStorage.getItem('pdfjs3_worker'); }catch(e){} }
+  if(!jsB64 || !wkB64){
+    status('⏳ Download della libreria PDF in corso…<br><small>(solo la prima volta, serve una connessione)</small>');
+    const [j,w] = await Promise.all([
+      fetch(CDN+'pdf.min.js').then(r=>{ if(!r.ok) throw new Error(); return r.text(); }),
+      fetch(CDN+'pdf.worker.min.js').then(r=>{ if(!r.ok) throw new Error(); return r.text(); })
+    ]);
+    jsB64=toB64(j); wkB64=toB64(w);
+    try{ localStorage.setItem('pdfjs3_code',jsB64); localStorage.setItem('pdfjs3_worker',wkB64); }catch(e){}
+  }
+  LIB.js=jsB64; LIB.wk=wkB64;
+  if(!window.pdfjsLib) await loadScriptFromCode(fromB64(jsB64));
+  if(!pdfjsLib.GlobalWorkerOptions.workerSrc){
+    WORKER_URL=URL.createObjectURL(new Blob([fromB64(wkB64)],{type:'text/javascript'}));
+    pdfjsLib.GlobalWorkerOptions.workerSrc=WORKER_URL;
+  }
+}
+
+/* ================= apertura documento ================= */
+async function openPdf(bytes, mode){
+  currentBytes=bytes; currentMode=mode;
+  status('⏳ Apertura del documento…');
+  emptyEl.classList.add('hidden');
+  hintBar.classList.add('hidden');
+  viewer.innerHTML='';
+  try{
+    await renderAllPages(bytes, mode);
+    hintBar.classList.remove('hidden');
+  }catch(err){
+    console.error(err);
+    toast('⚠️ Errore nella lettura del PDF');
+    showEmpty();
+  }
+  hideStatus();
+}
+
+async function renderAllPages(bytes, mode, opts){
+  opts=opts||{};
+  const my=++renderToken;
+  viewer.innerHTML='';
+  const targetW = opts.forceW || (Math.min(document.documentElement.clientWidth, 800)-8);
+  if(!opts.forceW) lastRenderW = document.documentElement.clientWidth;
+
+  const doc = await pdfjsLib.getDocument({data: bytes.slice(0)}).promise;
+  if(my!==renderToken) return;
+
+  for(let p=1;p<=doc.numPages;p++){
+    const page = await doc.getPage(p);
+    if(my!==renderToken) return;
+
+    const wrap=document.createElement('div'); wrap.className='page-wrap';
+    viewer.appendChild(wrap);
+    const canvas=document.createElement('canvas'); wrap.appendChild(canvas);
+
+    const vp1=page.getViewport({scale:1});
+    const vp=page.getViewport({scale: targetW/vp1.width});
+    const dpr=Math.min(window.devicePixelRatio||1,3);
+    canvas.width=Math.floor(vp.width*dpr);
+    canvas.height=Math.floor(vp.height*dpr);
+    canvas.style.width=vp.width+'px';
+    canvas.style.height=vp.height+'px';
+    const ctx=canvas.getContext('2d');
+    await page.render({canvasContext:ctx, viewport:vp,
+      transform: dpr!==1?[dpr,0,0,dpr,0,0]:null}).promise;
+    if(my!==renderToken) return;
+
+    if(p===1 && mode==='builtin') buildBuiltinOverlay(wrap,vp,p);
+  }
+}
+
+/* ---------- overlay celle (geometria esatta del modulo integrato) ---------- */
+function addCell(wrap, box, key, label, opts){
+  opts=opts||{};
+  const d=document.createElement('div');
+  Object.assign(d.style,{left:box.x+'px',top:box.y+'px',width:box.w+'px',height:box.h+'px'});
+  const base=Math.max(8,Math.min(opts.maxfs||16, box.h*(opts.fld?0.72:0.62)));
+
+  if(opts.fixed){
+    d.className='cell fixed'+(opts.cls? ' '+opts.cls : '');
+    d.style.fontSize=base+'px';
+    d.textContent=opts.init||'';
+    d.dataset.maxfs=base;
+    wrap.appendChild(d);
+    if(opts.fit) fit(d);
+    return d;
+  }
+
+  d.className='cell'+(opts.fld?' fld':'')+(opts.cls? ' '+opts.cls : '');
+  d.contentEditable='true'; d.setAttribute('spellcheck','false');
+  d.setAttribute('enterkeyhint','done');
+  d.dataset.key=key;
+  if(label) d.setAttribute('aria-label',label);
+  d.dataset.maxfs=base;
+  d.style.fontSize=base+'px';
+  const v=values[key];
+  d.textContent = (v!==undefined)? v : '';
+  wrap.appendChild(d);
+  fit(d);
+  return d;
+}
+function buildBuiltinOverlay(wrap, vp, p){
+  const sc=vp.scale, Y=y=>(GEO.H-y)*sc;
+  GEO.fields.forEach(f=>{
+    const h=20*sc;
+    addCell(wrap,{x:f.x1*sc, y:Y(f.ly)-h, w:(f.x2-f.x1)*sc, h:h},
+            'p'+p+'_'+f.key, f.label, {fld:true});
+  });
+  const colName=['giorno','entrata','uscita','entrata','uscita','modifica orario','motivo'];
+  for(let r=0;r<31;r++){
+    const top=GEO.yTop-(r+2)*GEO.rowH;
+    /* sigla del giorno della settimana nel margine sinistro della pagina:
+       compare solo mentre si compila (non in stampa / nel PDF esportato) */
+    if(!printMode){
+      const dow=addCell(wrap,{ x:2*sc, y:Y(top)+0.5, w:(GEO.M-4)*sc, h:GEO.rowH*sc-1 },
+              null, 'giorno della settimana '+(r+1),
+              {fixed:true, cls:'dow', init:'', fit:true, maxfs:16});
+      dow.dataset.day=String(r+1);
+    }
+    for(let c=0;c<7;c++){
+      const box={ x:(GEO.M+GEO.colX[c])*sc+0.5, y:Y(top)+0.5,
+                  w:(GEO.colX[c+1]-GEO.colX[c])*sc-1, h:GEO.rowH*sc-1 };
+      if(c===0){
+        const dn=addCell(wrap, box, null, 'giorno '+(r+1), {fixed:true, init:String(r+1)});
+        dn.classList.add('dnum'); dn.dataset.day=String(r+1);
+      }else{
+        addCell(wrap, box, 'p'+p+'_r'+(r+1)+'c'+(c+1),
+                'giorno '+(r+1)+', '+colName[c]);
+      }
+    }
+  }
+  aggiornaGiorniSettimana();
+}
+
+/* ================= GIORNI DELLA SETTIMANA (solo in modifica) =================
+   Le sigle LUN MAR MER... vengono calcolate dal mese scritto nel modulo e
+   dall'anno di riferimento scelto nella tendina in alto. L'anno fa parte del
+   progetto: viene salvato in automatico insieme a tutto il modulo.
+   Sigle e rosso dei festivi non entrano mai nel PDF né nella stampa.        */
+const ANNO_KEY  = 'ataAnnoCorrente';
+const ANNO_BASE = 2026;
+const ANNO_MIN  = 2000;
+const ANNO_MAX  = 2060;
+const MESI_IT   = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
+const SIGLE_DOW = ['DOM','LUN','MAR','MER','GIO','VEN','SAB'];
+let annoNoto = null;
+
+function annoValido(n){ return n>=1900 && n<=2200; }
+function annoDaCampo(){
+  const m=String(values['p1_f_anno']||'').match(/(19|20|21)\d{2}/);
+  const n=m? parseInt(m[0],10) : NaN;
+  return annoValido(n)? n : null;
+}
+function annoDaValori(){
+  const n=parseInt(values.__anno,10);
+  return annoValido(n)? n : null;
+}
+function annoSalvato(){
+  try{ const n=parseInt(localStorage.getItem(ANNO_KEY)||'',10); if(annoValido(n)) return n; }catch(e){}
+  return null;
+}
+function memorizzaAnno(n){
+  n=parseInt(n,10);
+  if(!annoValido(n)) return;
+  annoNoto=n;
+  try{ localStorage.setItem(ANNO_KEY,String(n)); }catch(e){}
+}
+/* fonte del calendario: la tendina in alto (poi deposito, poi campo ANNO, poi 2026) */
+function annoRiferimento(){
+  if(annoValido(annoNoto)) return annoNoto;
+  const n=annoSalvato() || annoDaValori() || annoDaCampo();
+  return annoValido(n)? n : ANNO_BASE;
+}
+function popolaAnni(scelto){
+  if(!selAnno) return;
+  const a=annoValido(scelto)? scelto : ANNO_BASE;
+  let html='';
+  for(let y=ANNO_MIN; y<=ANNO_MAX; y++)
+    html+='<option value="'+y+'"'+(y===a? ' selected':'')+'>'+y+'</option>';
+  if(a<ANNO_MIN || a>ANNO_MAX) html='<option value="'+a+'" selected>'+a+'</option>'+html;
+  selAnno.innerHTML=html;
+  selAnno.value=String(a);
+}
+/* riconosce il mese scritto a parole (anche abbreviato) ed eventuale anno */
+function meseDaTesto(t){
+  const s=String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+          .replace(/[^a-z0-9]+/g,' ').trim();
+  if(!s) return null;
+  const ya=s.match(/\b(19|20|21)\d{2}\b/);
+  const anno=ya? parseInt(ya[0],10) : null;
+  const words=s.split(' ');
+  for(const w of words){
+    if(w.length<3 || /^\d+$/.test(w)) continue;
+    for(let i=0;i<12;i++){
+      const nome=MESI_IT[i];
+      if(nome===w || nome.startsWith(w) || w.startsWith(nome)) return {m:i, anno:anno};
+    }
+  }
+  return null;
+}
+function giorniNelMese(m,y){
+  const d=new Date(y, m+1, 0);
+  return isNaN(d.getTime())? 0 : d.getDate();
+}
+function siglaGiorno(g,m,y){ return SIGLE_DOW[new Date(y,m,g).getDay()] || ''; }
+
+/* ---- festività: Pasqua (algoritmo di Meeus) + feste nazionali + domeniche ---- */
+function pasquaGiorno(y){
+  const a=y%19, b=Math.floor(y/100), c=y%100, d=Math.floor(b/4), e=b%4;
+  const f=Math.floor((b+8)/25), g=Math.floor((b-f+1)/3);
+  const h=(19*a+b-d-g+15)%30, i=Math.floor(c/4), k=c%4;
+  const l=(32+2*e+2*i-h-k)%7, m=Math.floor((a+11*h+22*l)/451);
+  const mese=Math.floor((h+l-7*m+114)/31), giorno=((h+l-7*m+114)%31)+1;
+  return {m:mese-1, g:giorno};
+}
+let festCache={anno:0, set:null};
+function setFestivi(y){
+  if(festCache.anno===y) return festCache.set;
+  const s=new Set(['0-1','0-6','3-25','4-1','5-2','7-15','10-1','11-8','11-25','11-26']);
+  const p=pasquaGiorno(y);
+  s.add(p.m+'-'+p.g);                            /* Pasqua */
+  const lun=new Date(y,p.m,p.g+1);               /* Lunedì dell'Angelo */
+  s.add(lun.getMonth()+'-'+lun.getDate());
+  festCache={anno:y, set:s};
+  return s;
+}
+function isFestivo(g,m,y){
+  if(!annoValido(y) || m<0) return false;
+  if(new Date(y,m,g).getDay()===0) return true;  /* domenica */
+  return setFestivi(y).has(m+'-'+g);
+}
+
+function aggiornaGiorniSettimana(){
+  const cells=document.querySelectorAll('.cell.dow, .cell.dnum');
+  if(!cells.length) return;
+  const info=meseDaTesto(values['p1_f_mese']);
+  const anno=annoRiferimento();
+  const m=info? info.m : -1;
+  const tot=(m>=0)? giorniNelMese(m,anno) : 0;
+  cells.forEach(el=>{
+    const g=parseInt(el.dataset.day,10)||0;
+    el.classList.toggle('fest', !!(tot && g<=tot && isFestivo(g,m,anno)));
+    if(el.classList.contains('dow')){
+      const txt=(tot && g<=tot)? siglaGiorno(g,m,anno) : '';
+      if(el.textContent!==txt) el.textContent=txt;
+      fit(el);
+    }
+  });
+}
+
+/* ================= formato ORARIO (solo entrate/uscite) ================= */
+function isTimeKey(k){ return /_r\d+c[2-5]$/.test(k); }
+function formatTimeCell(el){
+  const raw=el.innerText.replace(/\n+/g,'');
+  const digits=raw.replace(/\D/g,'').slice(0,4);
+  let out=digits;
+  if(digits.length>=3) out=digits.slice(0,2)+':'+digits.slice(2);
+  if(out!==raw){
+    el.textContent=out;
+    try{
+      const r=document.createRange(); r.selectNodeContents(el); r.collapse(false);
+      const sel=getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    }catch(e){}
+  }
+}
+
+/* ================= eventi di modifica ================= */
+function editableOf(e){
+  const el=e.target.closest? e.target.closest('.cell') : null;
+  return (el && el.isContentEditable)? el : null;
+}
+document.addEventListener('input',e=>{
+  const el=editableOf(e); if(!el) return;
+  const k=el.dataset.key;
+  if(isTimeKey(k)) formatTimeCell(el);
+  fit(el);
+  values[k]=el.innerText.replace(/\n+/g,' ').trim();
+  /* ricalcolo immediato a ogni carattere scritto nel campo MESE */
+  if(/_f_mese$/.test(k)) aggiornaGiorniSettimana();
+  scheduleSave();
+});
+document.addEventListener('keydown',e=>{
+  const el=editableOf(e);
+  if(el&&e.key==='Enter'){ e.preventDefault(); el.blur(); }
+});
+document.addEventListener('focusin',e=>{
+  const el=editableOf(e); if(!el) return;
+  setTimeout(()=>el.scrollIntoView({block:'center',behavior:'smooth'}),380);
+});
+document.addEventListener('focusout',e=>{
+  const el=editableOf(e);
+  if(el){
+    /* sicurezza: se il mese è stato scritto (anche da tastiera predittiva,
+       incolla o dettatura) il calendario si riallinea comunque all'uscita */
+    if(el.dataset.key && /_f_mese$/.test(el.dataset.key)) aggiornaGiorniSettimana();
+    clearTimeout(saveT); if(autoSave) saveNow(true);
+  }
+});
+document.addEventListener('paste',e=>{
+  const el=editableOf(e); if(!el) return;
+  e.preventDefault();
+  const t=(e.clipboardData||window.clipboardData).getData('text/plain').replace(/\n+/g,' ');
+  document.execCommand('insertText',false,t);
+});
+viewer.addEventListener('click',e=>{
+  const el=e.target.closest('.cell');
+  if(el && el.isContentEditable && document.activeElement!==el) el.focus();
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){ if(autoSave) saveNow(true); }
+  else{ setTimeout(restoreScreen,400); }
+});
+
+/* ================= ANTEPRIMA PDF (finestra dentro l'app) ================= */
+function apriAnteprimaPdf(){
+  try{
+    const bytes=buildPdf(true);
+    lastPdfBlob=new Blob([bytes],{type:'application/pdf'});
+    if(lastPdfURL) URL.revokeObjectURL(lastPdfURL);
+    lastPdfURL=URL.createObjectURL(lastPdfBlob);
+    pdfFrame.src=lastPdfURL;
+    pdfModal.classList.remove('hidden');
+    document.body.style.overflow='hidden';
+  }catch(e){
+    toast('⚠️ Errore nella creazione del PDF');
+  }
+}
+function chiudiAnteprima(){
+  pdfModal.classList.add('hidden');
+  try{ pdfFrame.src='about:blank'; }catch(e){}
+  document.body.style.overflow='';
+}
+
+document.getElementById('btnPdfClose').addEventListener('click',chiudiAnteprima);
+
+/* Unico pulsante: Stampa / Salva / Condividi.
+   - Su iPhone apre il foglio di condivisione del PDF, da cui puoi
+     scegliere "Stampa" oppure "Salva su File" / condividi.
+   - Su computer stampa direttamente il PDF dell'anteprima
+     (e in alternativa lo scarica). */
+document.getElementById('btnPdfAll').addEventListener('click',()=>{
+  if(!lastPdfBlob) return;
+  try{
+    const file=new File([lastPdfBlob],'Presenze-ATA-compilato.pdf',{type:'application/pdf'});
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      navigator.share({files:[file],title:'Presenze ATA compilato'}).catch(()=>{});
+      return;
+    }
+  }catch(e){}
+  /* desktop */
+  let done=false;
+  try{
+    pdfFrame.focus();
+    if(pdfFrame.contentWindow){ pdfFrame.contentWindow.print(); done=true; }
+  }catch(e){}
+  if(!done){
+    const a=document.createElement('a');
+    a.href=lastPdfURL; a.download='Presenze-ATA-compilato.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+});
+
+/* ================= pulsanti ================= */
+
+/* tendina dell'anno: cambia il calendario subito (change e input, così vale
+   anche con le frecce della tastiera) e si salva da sola */
+popolaAnni(annoRiferimento());
+if(selAnno){
+  const cambiaAnno=()=>{
+    const v=parseInt(selAnno.value,10);
+    if(!annoValido(v) || v===annoNoto) return;
+    memorizzaAnno(v);
+    values.__anno=v;
+    aggiornaGiorniSettimana();
+    saveNow(true);
+  };
+  selAnno.addEventListener('change',cambiaAnno);
+  selAnno.addEventListener('input',cambiaAnno);
+}
+
+document.getElementById('btnSave').addEventListener('click',()=>{
+  saveNow(false);
+  const nome=esportaJsonProgetto();
+  if(nome) toast('💾 '+nome);
+});
+
+document.getElementById('btnLoadProj').addEventListener('click',()=>fileJson.click());
+fileJson.addEventListener('change',async ()=>{
+  const f=fileJson.files[0]; fileJson.value='';
+  if(!f) return;
+  try{
+    const txt=await f.text();
+    const data=JSON.parse(txt);
+    let vals=null;
+    if(data && typeof data==='object'){
+      if(data.valori && typeof data.valori==='object') vals=data.valori;
+      else if(data.values && typeof data.values==='object') vals=data.values;
+      else if(Object.keys(data).some(k=>/^p\d+_/.test(k))) vals=data;
+    }
+    if(!vals) throw new Error('formato non valido');
+    values=vals;
+    if(data && data.anno) memorizzaAnno(parseInt(data.anno,10));
+    else memorizzaAnno(parseInt(vals.__anno,10));
+    applicaValori();
+    popolaAnni(annoRiferimento());
+    aggiornaGiorniSettimana();
+    saveNow(true);
+    toast('📂 Progetto caricato');
+  }catch(e){
+    toast('⚠️ File JSON non valido');
+  }
+});
+
+document.getElementById('btnExport').addEventListener('click',()=>{
+  if(!currentBytes){ return; }
+  if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  saveNow(true);
+  if(currentMode==='builtin'){ apriAnteprimaPdf(); return; }
+  legacyPrint();
+});
+
+document.getElementById('btnNew').addEventListener('click',()=>{
+  if(!confirm('Nuovo progetto: verranno cancellati tutti i dati compilati (orari, modifiche, motivi, mese, anno, nome e scuola). Continuare?')) return;
+  values={};
+  document.querySelectorAll('.cell').forEach(el=>{ if(el.isContentEditable) el.textContent=''; });
+  aggiornaGiorniSettimana();
+  saveNow(true);
+  toast('🗓 Nuovo progetto pronto');
+});
+
+/* stampa diretta (ripiego per PDF incorporati esterni) */
+async function legacyPrint(){
+  try{
+    printMode=true;
+    await renderAllPages(currentBytes,currentMode,{forceW:794});
+    setTimeout(()=>window.print(),150);
+  }catch(e){
+    printMode=false;
+    toast('⚠️ Errore nella preparazione della stampa');
+  }
+}
+function restoreScreen(){
+  if(!printMode) return;
+  printMode=false;
+  if(currentBytes) renderAllPages(currentBytes,currentMode).catch(()=>{});
+}
+window.addEventListener('afterprint',restoreScreen);
+
+let rzT;
+window.addEventListener('resize',()=>{
+  clearTimeout(rzT);
+  rzT=setTimeout(()=>{
+    if(!currentBytes || printMode) return;
+    if(document.documentElement.clientWidth===lastRenderW) return;
+    renderAllPages(currentBytes,currentMode).catch(()=>{});
+  },400);
+});
+
+/* ================= avvio ================= */
+(async function boot(){
+  try{ await ensurePdfJs(); }
+  catch(e){
+    status('⚠️ Impossibile scaricare la libreria PDF.<br>La prima apertura richiede una connessione internet: riprova ricaricando la pagina.');
+    return;
+  }
+  hideStatus();
+
+  let vals=null;
+  try{ const j=localStorage.getItem(VALS_KEY); if(j) vals=JSON.parse(j); }catch(e){}
+  if(!vals) vals=await idbGetP();
+  if(!vals) vals=cookieGet();
+  if(vals && typeof vals==='object') values=vals;
+
+  let bytes;
+  if(window.__EMBED__ && __EMBED__.pdf){
+    bytes=b64ToBytes(__EMBED__.pdf);
+    currentMode=__EMBED__.mode||'builtin';
+  }else{
+    bytes=buildPdf(false);
+    currentMode='builtin';
+  }
+  await openPdf(bytes,currentMode);
+  /* anno di riferimento: quello salvato nel progetto, altrimenti 2026 */
+  memorizzaAnno(annoRiferimento());
+  popolaAnni(annoRiferimento());
+  aggiornaGiorniSettimana();
+})();
+</script>
+</body>
+</html>
