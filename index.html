@@ -513,6 +513,29 @@ function scaricaBlob(blob,fname){
   setTimeout(()=>{ try{ URL.revokeObjectURL(url); }catch(e){} },10000);
 }
 
+/* iPhone/iPad: nessun browser iOS mette a disposizione showSaveFilePicker,
+   quindi la pagina non può scrivere da sola in una cartella. L'unico modo
+   per aprire l'app File e far scegliere la cartella è il foglio di
+   condivisione con "Salva su File": iOS ricorda l'ultima cartella usata,
+   così i salvataggi successivi arrivano lì con lo stesso nome. */
+function sonoSuIOS(){
+  const ua=navigator.userAgent||'';
+  if(/iP(hone|ad|od)/.test(ua)) return true;
+  return /Macintosh/.test(ua) && (navigator.maxTouchPoints||0)>1;   /* iPadOS */
+}
+function puoCondividereFile(){
+  try{
+    return typeof File==='function' && typeof navigator.share==='function'
+        && typeof navigator.canShare==='function';
+  }catch(e){ return false; }
+}
+async function condividiProgetto(blob,fname){
+  const file=new File([blob],fname,{type:'application/json'});
+  if(!navigator.canShare({files:[file]})) return false;
+  await navigator.share({files:[file],title:fname.replace(/\.json$/,'')});
+  return true;
+}
+
 /* scrittura sul file scelto dall'utente: riscrive sempre lo stesso file,
    quindi nessuna copia "(1)", "(2)" quando mese e anno non cambiano */
 async function scriviSuFile(handle,blob){
@@ -592,9 +615,21 @@ async function salvaProgettoFile(){
     return 'ripeti';        /* il prossimo clic riapre subito la finestra */
   }
 
-  /* 2) browser senza scelta file (Firefox, Safari, molti mobile):
-        un solo download; non può sovrascrivere, ed è il browser a numerare */
+  /* 2) iPhone/iPad: nessun browser iOS permette di scrivere in una cartella.
+        Si apre il foglio di condivisione, da cui "Salva su File" apre
+        l'app File e fa scegliere la cartella (iOS ricorda l'ultima usata).
+        Il nome non ha numeri: con lo stesso nome File propone di sostituire
+        il file già salvato per lo stesso anno e mese. Niente download
+        diretto, che finirebbe nella cartella Download senza chiedere nulla. */
   if(typeof window.showSaveFilePicker!=='function'){
+    if(sonoSuIOS() && puoCondividereFile()){
+      try{
+        if(await condividiProgetto(blob,fname)) return 'condiviso';
+      }catch(err){
+        if(err && err.name==='AbortError') return null;   /* foglio chiuso: nessun file */
+      }
+    }
+    /* altri browser (Firefox, Safari su Mac): un solo download */
     scaricaBlob(blob,fname);
     return 'scaricato';
   }
@@ -1066,7 +1101,8 @@ document.getElementById('btnSave').addEventListener('click',async e=>{
   finally{ setTimeout(()=>{ salvataggioInCorso=false; if(btn) btn.disabled=false; },1000); }
   if(esito==='errore') toast('⚠️ Salvataggio non riuscito: riprova');
   else if(esito==='ripeti') toast('⚠️ File non raggiungibile: premi di nuovo Salva');
-  else if(esito==='scaricato') toast('💾 '+nomeFileProgetto()+' scaricato — questo browser non permette di sovrascrivere: usa Chrome o Edge');
+  else if(esito==='condiviso') toast('📲 '+nomeFileProgetto()+' — in File scegli la cartella: stesso nome, sostituisce il precedente');
+  else if(esito==='scaricato') toast('💾 '+nomeFileProgetto()+' scaricato — qui il browser non permette di scegliere la cartella: usa Chrome o Edge');
   else if(esito) toast('💾 '+esito);
   else toast('Salvataggio annullato');
 });
