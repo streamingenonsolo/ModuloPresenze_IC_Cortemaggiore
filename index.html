@@ -28,6 +28,7 @@
   .btn:active { transform:scale(.95); }
   .btn.save  { background:#2e9e5b; color:#fff; }
   .btn.ghost { background:rgba(255,255,255,.16); color:#fff; }
+  .btn:disabled { opacity:.6; cursor:default; }
   @media (hover:hover){ .btn:hover{ filter:brightness(1.12); } }
 
   #viewer { padding:12px 4px 8px; max-width:820px; margin:0 auto; }
@@ -388,28 +389,56 @@ function fit(el){
 }
 
 /* ================= SALVATAGGIO PERSISTENTE (3 depositi) ================= */
-function idbSet(json){
-  try{
-    const rq=indexedDB.open(IDB_NAME,1);
-    rq.onupgradeneeded=()=>{ try{ rq.result.createObjectStore('kv'); }catch(e){} };
-    rq.onsuccess=()=>{ try{ rq.result.transaction('kv','readwrite').objectStore('kv').put(json,'values'); }catch(e){} };
-  }catch(e){}
-}
-function idbGetP(){
+/* database locale: 'kv' = ultimo progetto, 'files' = riferimenti ai file
+   di progetto salvati su disco (per riscriverli senza creare copie) */
+function idbOpenP(){
   return new Promise(res=>{
     try{
-      const rq=indexedDB.open(IDB_NAME,1);
-      rq.onupgradeneeded=()=>{ try{ rq.result.createObjectStore('kv'); }catch(e){} };
-      rq.onsuccess=()=>{
+      const rq=indexedDB.open(IDB_NAME,2);
+      rq.onupgradeneeded=()=>{
+        const db=rq.result;
         try{
-          const g=rq.result.transaction('kv','readonly').objectStore('kv').get('values');
-          g.onsuccess=()=>res(g.result||null);
-          g.onerror=()=>res(null);
-        }catch(e){ res(null); }
+          if(!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+          if(!db.objectStoreNames.contains('files')) db.createObjectStore('files');
+        }catch(e){}
       };
+      rq.onsuccess=()=>res(rq.result);
       rq.onerror=()=>res(null);
     }catch(e){ res(null); }
   });
+}
+async function idbSet(json){
+  const db=await idbOpenP(); if(!db) return;
+  try{ db.transaction('kv','readwrite').objectStore('kv').put(json,'values'); }catch(e){}
+}
+function idbGetP(){
+  return new Promise(async res=>{
+    const db=await idbOpenP(); if(!db) return res(null);
+    try{
+      const g=db.transaction('kv','readonly').objectStore('kv').get('values');
+      g.onsuccess=()=>res(g.result||null);
+      g.onerror=()=>res(null);
+    }catch(e){ res(null); }
+  });
+}
+
+/* riferimenti ai file di progetto: stesso nome -> stesso file riscritto */
+const HANDLE_CACHE=new Map();
+async function handleGet(nome){
+  if(HANDLE_CACHE.has(nome)) return HANDLE_CACHE.get(nome);
+  const db=await idbOpenP(); if(!db) return null;
+  return new Promise(res=>{
+    try{
+      const g=db.transaction('files','readonly').objectStore('files').get('h:'+nome);
+      g.onsuccess=()=>{ const h=g.result||null; if(h) HANDLE_CACHE.set(nome,h); res(h); };
+      g.onerror=()=>res(null);
+    }catch(e){ res(null); }
+  });
+}
+async function handlePut(nome,h){
+  HANDLE_CACHE.set(nome,h);
+  const db=await idbOpenP(); if(!db) return;
+  try{ db.transaction('files','readwrite').objectStore('files').put(h,'h:'+nome); }catch(e){}
 }
 function cookieSet(json){
   try{
@@ -465,29 +494,127 @@ function nomeFileProgetto(){
   const d=new Date(); const pad=n=>String(n).padStart(2,'0');
   return 'Presenze-ATA_'+anno+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'.json';
 }
-function esportaJsonProgetto(){
+/* nome del PDF salvato: anno e mese di riferimento, es. "Presenze ATA 2026 Gennaio.pdf" */
+function nomeFilePdf(){
   const anno=annoRiferimento();
-  if(anno) memorizzaAnno(anno);
+  const info=meseDaTesto(values['p1_f_mese']);
+  if(info){
+    const nome=MESI_IT[info.m];
+    return 'Presenze ATA '+anno+' '+nome.charAt(0).toUpperCase()+nome.slice(1)+'.pdf';
+  }
+  return 'Presenze ATA '+anno+'.pdf';
+}
+/* unico scaricamento di riserva (Safari/Firefox o anteprime incorporate) */
+function scaricaBlob(blob,fname){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>{ try{ URL.revokeObjectURL(url); }catch(e){} },10000);
+}
+
+/* scrittura sul file scelto dall'utente: riscrive sempre lo stesso file,
+   quindi nessuna copia "(1)", "(2)" quando mese e anno non cambiano */
+async function scriviSuFile(handle,blob){
+  const opt={mode:'readwrite'};
+  let perm='granted';
+  try{
+    if(handle.queryPermission) perm=await handle.queryPermission(opt);
+    if(perm!=='granted' && handle.requestPermission) perm=await handle.requestPermission(opt);
+  }catch(e){ perm='denied'; }
+  if(perm!=='granted') return false;
+  const w=await handle.createWritable();
+  await w.write(blob);
+  await w.close();
+  return true;
+}
+/* --- Un unico file di progetto, sempre lo stesso ---------------------
+   Chrome/Edge mostrano la finestra di salvataggio solo se al momento della
+   chiamata c'è ancora il "gesto utente" del clic. Se prima si aspetta
+   qualcosa (IndexedDB, lettura dell'handle, elaborazione dei dati) la
+   finestra non compare, la chiamata fallisce con SecurityError e resta solo
+   il download: ed è il download di Chrome che crea le copie numerate
+   "(1)", "(2)", "(3)" invece di sovrascrivere.
+   Per questo qui:
+   - gli handle dei file già scelti vengono caricati in memoria all'avvio;
+   - se l'handle c'è si riscrive subito lo stesso file (nessuna finestra,
+     nessun numero);
+   - se l'handle non c'è, showSaveFilePicker() è la PRIMA operazione
+     asincrona del clic, senza attese davanti.
+   Il nome dipende da mese + anno: cambia solo quando cambiano mese o anno,
+   quindi solo allora nasce un nuovo file. */
+function chiaveHandle(nome){ return 'h:'+nome; }
+function dimenticaHandle(nome){
+  HANDLE_CACHE.delete(nome);
+  idbOpenP().then(db=>{
+    if(!db) return;
+    try{ db.transaction('files','readwrite').objectStore('files').delete(chiaveHandle(nome)); }catch(e){}
+  }).catch(()=>{});
+}
+/* si caricano in memoria prima di qualsiasi clic, così al clic non serve
+   aspettare il database prima di aprire la finestra */
+async function caricaHandles(){
+  const db=await idbOpenP(); if(!db) return;
+  try{
+    const rq=db.transaction('files','readonly').objectStore('files').openCursor();
+    rq.onsuccess=()=>{
+      const c=rq.result; if(!c) return;
+      const k=String(c.key||'');
+      if(k.indexOf('h:')===0 && c.value) HANDLE_CACHE.set(k.slice(2),c.value);
+      c.continue();
+    };
+  }catch(e){}
+}
+function blobProgetto(){
   const data={
     app:'presenze-ata-cortemaggiore',
     versione:1,
-    anno:anno,
+    anno:annoRiferimento(),
     salvatoIl:new Date().toISOString(),
     valori:values
   };
-  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  return new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+}
+/* Esiti: nome del file | null (annullato) | 'ripeti' | 'errore' | 'scaricato' */
+async function salvaProgettoFile(){
+  const anno=annoRiferimento();
+  if(anno) memorizzaAnno(anno);
   const fname=nomeFileProgetto();
+  const blob=blobProgetto();            /* sincrono: non consuma il gesto */
+
+  /* 1) file già scelto in passato: riscrittura immediata, nessun numero */
+  const h=HANDLE_CACHE.get(fname);
+  if(h){
+    try{
+      if(await scriviSuFile(h,blob)) return fname;
+    }catch(e){}
+    dimenticaHandle(fname);
+    return 'ripeti';        /* il prossimo clic riapre subito la finestra */
+  }
+
+  /* 2) browser senza scelta file (Firefox, Safari, molti mobile):
+        un solo download; non può sovrascrivere, ed è il browser a numerare */
+  if(typeof window.showSaveFilePicker!=='function'){
+    scaricaBlob(blob,fname);
+    return 'scaricato';
+  }
+
+  /* 3) prima volta: la finestra va aperta senza attese davanti */
+  let nuovo;
   try{
-    const file=new File([blob],fname,{type:'application/json'});
-    if(navigator.canShare && navigator.canShare({files:[file]})){
-      navigator.share({files:[file],title:'Progetto Presenze ATA'}).catch(()=>{});
-      return fname;
-    }
-  }catch(e){}
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);
-  a.download=fname;
-  document.body.appendChild(a); a.click(); a.remove();
+    nuovo=await window.showSaveFilePicker({
+      suggestedName:fname,
+      types:[{description:'Progetto Presenze ATA', accept:{'application/json':['.json']}}]
+    });
+  }catch(err){
+    if(err && err.name==='AbortError') return null;   /* annullato: nessun file */
+    return 'errore';                                  /* nessun download di riserva */
+  }
+  try{
+    if(!await scriviSuFile(nuovo,blob)) return 'errore';
+  }catch(e){ return 'errore'; }
+  HANDLE_CACHE.set(fname,nuovo);
+  handlePut(fname,nuovo);
   return fname;
 }
 
@@ -761,6 +888,32 @@ function aggiornaGiorniSettimana(){
       fit(el);
     }
   });
+
+  /* segno "\" di default nei giorni festivi e nei sabati, nelle quattro
+     colonne entrata/uscita: essendo un valore del progetto, resta anche
+     nel PDF esportato o stampato. Non tocca le celle già scritte a mano. */
+  for(let g=1; g<=31; g++){
+    /* le righe oltre la fine del mese non sono giorni reali: vanno solo
+       ripulite dai segni messi in automatico per il mese precedente */
+    const fest = g<=tot && (isFestivo(g,m,anno) || new Date(anno,m,g).getDay()===6);
+    for(let c=2;c<=5;c++){
+      const k='p1_r'+g+'c'+c;
+      const el=document.querySelector('.cell[data-key="'+k+'"]');
+      if(el && el===document.activeElement) continue;   /* non disturbare la scrittura */
+      const cur=(values[k]||'').trim();
+      if(fest && cur===''){
+        values[k]='\\';
+        if(el) scriviTesto(el,'\\');
+      }else if(!fest && cur==='\\'){
+        delete values[k];
+        if(el) scriviTesto(el,'');
+      }
+    }
+  }
+}
+function scriviTesto(el,txt){
+  if(el.textContent!==txt) el.textContent=txt;
+  fit(el);
 }
 
 /* ================= formato ORARIO (solo entrate/uscite) ================= */
@@ -863,9 +1016,9 @@ document.getElementById('btnPdfClose').addEventListener('click',chiudiAnteprima)
 document.getElementById('btnPdfAll').addEventListener('click',()=>{
   if(!lastPdfBlob) return;
   try{
-    const file=new File([lastPdfBlob],'Presenze-ATA-compilato.pdf',{type:'application/pdf'});
+    const file=new File([lastPdfBlob],nomeFilePdf(),{type:'application/pdf'});
     if(navigator.canShare && navigator.canShare({files:[file]})){
-      navigator.share({files:[file],title:'Presenze ATA compilato'}).catch(()=>{});
+      navigator.share({files:[file],title:nomeFilePdf().replace(/\.pdf$/,'')}).catch(()=>{});
       return;
     }
   }catch(e){}
@@ -877,7 +1030,7 @@ document.getElementById('btnPdfAll').addEventListener('click',()=>{
   }catch(e){}
   if(!done){
     const a=document.createElement('a');
-    a.href=lastPdfURL; a.download='Presenze-ATA-compilato.pdf';
+    a.href=lastPdfURL; a.download=nomeFilePdf();
     document.body.appendChild(a); a.click(); a.remove();
   }
 });
@@ -900,10 +1053,22 @@ if(selAnno){
   selAnno.addEventListener('input',cambiaAnno);
 }
 
-document.getElementById('btnSave').addEventListener('click',()=>{
-  saveNow(false);
-  const nome=esportaJsonProgetto();
-  if(nome) toast('💾 '+nome);
+/* blocco anti doppio clic/doppio tocco: una pressione = al massimo un file */
+let salvataggioInCorso=false;
+document.getElementById('btnSave').addEventListener('click',async e=>{
+  if(salvataggioInCorso) return;
+  salvataggioInCorso=true;
+  const btn=e.currentTarget; if(btn) btn.disabled=true;
+  saveNow(true);                  /* sincrono: non consuma il gesto del clic */
+  let esito=null;
+  try{ esito=await salvaProgettoFile(); }
+  catch(err){ esito='errore'; }
+  finally{ setTimeout(()=>{ salvataggioInCorso=false; if(btn) btn.disabled=false; },1000); }
+  if(esito==='errore') toast('⚠️ Salvataggio non riuscito: riprova');
+  else if(esito==='ripeti') toast('⚠️ File non raggiungibile: premi di nuovo Salva');
+  else if(esito==='scaricato') toast('💾 '+nomeFileProgetto()+' scaricato — questo browser non permette di sovrascrivere: usa Chrome o Edge');
+  else if(esito) toast('💾 '+esito);
+  else toast('Salvataggio annullato');
 });
 
 document.getElementById('btnLoadProj').addEventListener('click',()=>fileJson.click());
@@ -1001,6 +1166,7 @@ window.addEventListener('resize',()=>{
     bytes=buildPdf(false);
     currentMode='builtin';
   }
+  caricaHandles();      /* handle dei file già scelti, pronti per il primo clic */
   await openPdf(bytes,currentMode);
   /* anno di riferimento: quello salvato nel progetto, altrimenti 2026 */
   memorizzaAnno(annoRiferimento());
