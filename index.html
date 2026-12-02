@@ -114,8 +114,7 @@
     <label for="selAnno">ANNO</label>
     <select id="selAnno" aria-label="Anno di riferimento del calendario"></select>
   </div>
-  <button class="btn save"  id="btnSave">💾 Salva progetto</button>
-  <button class="btn ghost" id="btnSaveFile" hidden>📤 Copia in File</button>
+  <button class="btn save"  id="btnSave">💾 Salva progetto in File</button>
   <button class="btn ghost" id="btnLoadProj">📂 Carica progetto</button>
   <button class="btn ghost" id="btnExport">🖨 Esporta o stampa</button>
   <button class="btn ghost" id="btnNew">🗓 Nuovo progetto</button>
@@ -537,9 +536,8 @@ async function condividiProgetto(blob,fname){
   await navigator.share({files:[file]});
   return true;
 }
-/* Copia del progetto nell'app File, solo quando la chiedi con "Copia in File".
-   Non si usa a ogni salvataggio perché iOS non sa sostituire un file che
-   esiste già: aggiunge "-1", "-2", ... creando copie su copie. */
+/* Salvataggio del progetto nell'app File tramite il foglio di condivisione
+   (iOS non sa sostituire un file che esiste già: aggiunge "-1", "-2", ...). */
 async function esportaProgettoInFile(){
   const fname=nomeFileProgetto();
   const blob=blobProgetto();
@@ -633,13 +631,11 @@ async function salvaProgettoFile(){
     return 'ripeti';        /* il prossimo clic riapre subito la finestra */
   }
 
-  /* 2) iPhone/iPad: la pagina non può riscrivere un file dell'app File.
-        iOS, quando il nome esiste già, non sostituisce: aggiunge "-1", "-2"
-        e crea copie su copie. Per avere un unico progetto sempre aggiornato
-        si salva dentro l'app (un solo file interno, sovrascritto ogni volta);
-        la copia in File si crea solo con il pulsante "Copia in File". */
+  /* 2) iPhone/iPad: la pagina non può riscrivere un file dell'app File,
+        quindi "Salva progetto in File" apre il foglio di condivisione con
+        il solo file JSON: da lì "Salva su File" sceglie la cartella. */
   if(typeof window.showSaveFilePicker!=='function'){
-    if(sonoSuIOS()) return 'app';
+    if(sonoSuIOS()) return esportaProgettoInFile();
     /* altri browser (Firefox, Safari su Mac): un solo download */
     scaricaBlob(blob,fname);
     return 'scaricato';
@@ -1112,30 +1108,11 @@ document.getElementById('btnSave').addEventListener('click',async e=>{
   finally{ setTimeout(()=>{ salvataggioInCorso=false; if(btn) btn.disabled=false; },1000); }
   if(esito==='errore') toast('⚠️ Salvataggio non riuscito: riprova');
   else if(esito==='ripeti') toast('⚠️ File non raggiungibile: premi di nuovo Salva');
-  else if(esito==='app') toast('💾 Salvato nell\'app (sempre lo stesso file) — per una copia in File usa "Copia in File"');
-  else if(esito==='scaricato') toast('💾 '+nomeFileProgetto()+' scaricato — qui il browser non permette di scegliere la cartella: usa Chrome o Edge');
+  else if(esito==='condiviso') toast('📲 '+nomeFileProgetto()+' — in File scegli la cartella');
+  else if(esito==='scaricato') toast('💾 '+nomeFileProgetto()+' scaricato nella cartella Download');
   else if(esito) toast('💾 '+esito);
   else toast('Salvataggio annullato');
 });
-
-/* copia esplicita nell'app File (su iPhone/iPad serve il foglio di
-   condivisione: è iOS che non consente di sostituire un file esistente) */
-const btnSaveFile=document.getElementById('btnSaveFile');
-if(btnSaveFile){
-  if(sonoSuIOS() && puoCondividereFile()) btnSaveFile.hidden=false;
-  btnSaveFile.addEventListener('click',async ()=>{
-    if(salvataggioInCorso) return;
-    salvataggioInCorso=true; btnSaveFile.disabled=true;
-    let esito=null;
-    try{ saveNow(true); esito=await esportaProgettoInFile(); }
-    catch(err){ esito='errore'; }
-    setTimeout(()=>{ salvataggioInCorso=false; btnSaveFile.disabled=false; },1000);
-    if(esito==='condiviso') toast('📤 '+nomeFileProgetto()+' — in File scegli la cartella');
-    else if(esito==='scaricato') toast('💾 '+nomeFileProgetto()+' scaricato');
-    else if(esito) toast('⚠️ Copia non riuscita: riprova');
-    else toast('Copia annullata');
-  });
-}
 
 document.getElementById('btnLoadProj').addEventListener('click',()=>fileJson.click());
 fileJson.addEventListener('change',async ()=>{
